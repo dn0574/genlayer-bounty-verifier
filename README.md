@@ -6,6 +6,46 @@
 
 ---
 
+## 라이브 dApp (Live)
+
+| 항목 | 값 |
+|---|---|
+| **웹 앱** | <https://dn0574.github.io/genlayer-bounty-verifier/> (GitHub Pages, 정적 HTML/CSS/JS) |
+| **컨트랙트 (Studionet)** | `0x2Ce11a26f375D3b71A5369bB6112CE0D8812522E` |
+| **Explorer** | <https://explorer-studio.genlayer.com/address/0x2Ce11a26f375D3b71A5369bB6112CE0D8812522E> |
+| **네트워크** | GenLayer Studionet · Chain ID `61999` · RPC `https://studio.genlayer.com/api` · 통화 GEN |
+| **소스** | `docs/index.html` · `docs/styles.css` · `docs/app.js` |
+
+웹 앱은 세 가지 경로로 컨트랙트와 실제로 통신합니다.
+
+1. **읽기** — 지갑 없이 JSON-RPC `gen_call`(`type: "read"`)로 `get_stats` / `list_bounties` / `get_bounty` / `get_submission` 을 호출합니다. GenVM calldata 규격(ULEB128 헤더 + 타입 비트)을 `app.js` 안에 직접 구현해 **외부 라이브러리 의존이 0**입니다.
+2. **시뮬레이션** — `gen_call`(`type: "write"`)로 `submit_and_verify_proof` 를 리더 모드로 실행합니다. LLM 평가가 실제로 돌아 판정과 근거가 나오지만 상태는 기록되지 않아, 지갑이 없어도 동작 흐름을 확인할 수 있습니다.
+3. **쓰기(서명)** — `genlayer-js` + EIP-1193 지갑(MetaMask)으로 `create_bounty` / `submit_and_verify_proof` / `close_bounty` 트랜잭션을 Studionet 합의로 보냅니다.
+
+## 웹 앱 구조
+
+```
+docs/index.html   # 화면 구조(보드·상세·폼·결과·모달)
+docs/styles.css   # 반응형 다크 테마(모바일 1열 / 데스크톱 2열)
+docs/app.js       # calldata 코덱, JSON-RPC 클라이언트, 지갑 연결, 상태 렌더링
+```
+
+**읽기 경로.** `gen_call` 의 `data` 는 `{"": <메서드명>, "args": [...]}` 를 GenVM calldata로 인코딩한 값입니다. 응답은 `0x` 없는 hex 문자열(또는 `{data, status}` 객체)이라 `app.js` 의 디코더가 map/array/string/int/address를 복원합니다. `status` 는 `finalized`(확정) 상태를 기본으로 씁니다.
+
+**쓰기 경로.** Studionet은 트랜잭션 수수료를 명시적으로 요구하므로, 지갑 서명 전에 `estimateTransactionFeesForWrite()` 로 `{distribution, feeValue}` 를 계산해 `writeContract()` 에 넘깁니다. 지갑이 없으면 `window.ethereum` 감지 단계에서 안내 문구만 띄우고, 읽기·시뮬레이션은 그대로 동작합니다.
+
+**합의 대기 UX.** `eth_getTransactionReceipt` 로 EVM 영수증을 확인한 뒤, GenVM 판정이 읽히는 **`decided` 상태**를 폴링해 결과 카드에 `APPROVED`/`REJECTED` 와 온체인 `reason` 을 표시합니다. Studionet은 결정(`decided`)과 확정(`finalized`) 사이에 시차가 있어, 쓰기 직후 조회는 `decided` 로, 화면의 일반 조회는 `finalized` 로 읽습니다.
+
+**로컬에서 열기.**
+
+```bash
+# 정적 파일이므로 아무 정적 서버로 열면 됩니다(파일 직접 열기는 ES module import 제한으로 권장하지 않음)
+cd docs && python3 -m http.server 8080
+# → http://localhost:8080
+```
+
+**쓰기 경로 자체 점검(선택).** `tests/webapp-write-selftest.html` 은 지갑 확장 없이 SDK 쓰기 경로를 확인하는 페이지입니다. 로컬 계정을 새로 만들어 `create_bounty` 를 한 번 보내고 `get_bounty` 로 되읽습니다(실행할 때마다 바운티 1건 생성).
+
 ## 1. 무엇을 만드는가
 
 커뮤니티 바운티(번역, 가이드 작성, 리뷰, 테스트 참여 등)의 **증빙을 검증하는 컨트랙트**입니다.
@@ -146,6 +186,21 @@ $ pytest tests/ -q
 - direct 모드는 리더만 실행하므로, 캡처된 검증자를 `direct_vm.run_validator()`로 되감아 **같은 증빙이면 동의 / 다른 결론이면 불일치**를 직접 확인했습니다.
 - 커버리지: 정상 승인, 정상 반려, 반려 후 재제출 승인(attempts 2), 빈약한 증빙, 너무 짧은 증빙(합의 호출 전 거부), 중복 바운티, 생성자 아닌 마감 시도, 마감 후 제출, 없는 바운티, 잘못된 URL, 승인 후 재제출 차단, LLM 비정상 출력 2종, reason 누락, 목록/통계.
 
+### 6-4. 웹 앱 (라이브, 2026-12-10)
+
+| 확인 항목 | 방법 | 결과 |
+|---|---|---|
+| 페이지 렌더링 | <https://dn0574.github.io/genlayer-bounty-verifier/> 직접 접속 | 정상(반응형 2열/1열) |
+| 읽기 | 브라우저에서 `gen_call`(read) 호출 | `get_stats` 바운티 4건·제출 2·승인 1(승인률 50%), `list_bounties` 4건, `get_bounty`, `get_submission("studio-approval-check", 0x13d3…)` → **APPROVED**+근거 문장 |
+| 시뮬레이션 | "Simulate verdict (no wallet)" | 수 초 안에 판정·근거 반환(상태 미기록) |
+| 쓰기 경로 | `tests/webapp-write-selftest.html` (로컬 계정 0xbC94…7A7c) | tx `0x585fc035ba21a63a4b352f7754e482c01ddcbe22cde37cb48b1361aaccd3b8e7` → `get_bounty` 로 `found: true`, `creator` 일치 확인 |
+| 지갑 서명 단계 | 브라우저 확장 지갑(MetaMask) | **미검증** — 이 환경에는 지갑 확장이 없어 서명 팝업 단계는 실행하지 못함(같은 `writeContract` 경로를 로컬 키로 검증) |
+
+쓰기 경로에서 확인된 두 가지 함정(코드에 반영됨):
+
+1. Studionet은 `fees: {distribution, feeValue}` 를 **명시**해야 합니다. 없으면 SDK가 `fees are required on this chain` 으로 거부합니다 → `estimateTransactionFeesForWrite()` 로 먼저 계산합니다.
+2. Studionet은 EVM 영수증(블록 포함) 이후 GenVM 판정이 따로 실행되므로, 쓰기 직후 `finalized` 조회는 아직 `found: false` 입니다 → 쓰기 후에는 `decided` 상태를 폴링합니다.
+
 ## 7. Studio에서 5분 만에 테스트하기 (초보자용)
 
 > 필요한 것: 웹 브라우저와 GenLayer Studio 계정(지갑 연결은 선택, Studio 테스트는 무료). 실제 배포·서명은 이 저장소 범위 밖이며, 아래는 Studio의 테스트넷에서 직접 해보는 절차입니다.
@@ -217,9 +272,11 @@ pytest tests/ -q
 ```
 contracts/bounty_proof_verifier.py   # Intelligent Contract (v0.4.0 핀)
 tests/test_bounty_proof_verifier.py  # 22개 pytest (genlayer-test direct 모드)
+tests/webapp-write-selftest.html     # 브라우저 쓰기 경로 점검 페이지(지갑 불필요)
 conftest.py                          # GENVM_VERSION 고정
 scripts/dryrun_schema.sh             # Studio gen_getContractSchemaForCode 드라이런
 docs/studio-schema-response.json     # 드라이런 실제 응답(증거)
+docs/index.html, docs/styles.css, docs/app.js   # 라이브 dApp (GitHub Pages /docs)
 requirements-dev.txt
 ```
 
@@ -233,6 +290,7 @@ requirements-dev.txt
 - **파일·이미지·영상 증빙은 미지원**, 텍스트와 URL만 다룹니다. `list_bounties()` 는 100건에서 잘립니다.
 - **프롬프트 인젝션은 완화이지 차단이 아닙니다.** 증빙 안의 지시문을 무시하라고 프롬프트에 명시하고, 검증자가 독립 재평가하지만, 악의적 증빙을 100% 막는다고 주장하지 않습니다.
 - **러너 핀은 네트워크별입니다.** 이 컨트랙트는 Studio(studionet)·Testnet Bradbury Phase 3용 v0.4.0 핀입니다. 다른 네트워크에 올릴 때는 그 네트워크가 실제로 배포하는 러너인지 드라이런으로 다시 확인해야 합니다.
+- **웹 앱의 쓰기에는 EIP-1193 지갑이 필요합니다.** 지갑이 없으면 읽기와 시뮬레이션만 동작합니다. Studionet 주소를 지갑에 추가해야 하며(`wallet_addEthereumChain`), 잔액이 0이어도 Studio가 수수료 부족분을 선지급하고 차감합니다.
 
 ## 11. 다음 단계 아이디어
 
