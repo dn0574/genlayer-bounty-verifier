@@ -293,8 +293,8 @@ async function readMethod(method, args = [], status = 'finalized') {
 const contract = {
   stats: () => readMethod('get_stats'),
   listBounties: () => readMethod('list_bounties'),
-  bounty: (id) => readMethod('get_bounty', [id]),
-  submission: (id, participant) => readMethod('get_submission', [id, participant]),
+  bounty: (id, status = 'finalized') => readMethod('get_bounty', [id], status),
+  submission: (id, participant, status = 'finalized') => readMethod('get_submission', [id, participant], status),
 };
 
 /* ================================================================ simulation */
@@ -382,6 +382,21 @@ async function refreshWalletUI() {
     $('walletBal').textContent = '—';
   }
   if ($('lAddr') && !$('lAddr').value) $('lAddr').value = state.account;
+}
+
+/* Studionet requires transaction fees to be supplied explicitly, so every write
+   estimates them first (sim_estimateTransactionFees) and passes them along. */
+async function sendWrite(functionName, args) {
+  const client = state.writeClient || await getWriteClient();
+  let fees;
+  try {
+    fees = await client.estimateTransactionFeesForWrite({
+      address: CFG.contract, functionName, args,
+    });
+  } catch (err) {
+    console.warn('fee estimation failed, letting the SDK decide', err);
+  }
+  return client.writeContract({ address: CFG.contract, functionName, args, fees });
 }
 
 async function getWriteClient() {
@@ -638,12 +653,7 @@ async function handleCreate(event) {
   openModal('Create bounty', txStepsHtml(['Sign in your wallet', 'Transaction sent to Studionet', 'Validators record the bounty']), '');
   try {
     setStep(0, 'active');
-    const client = await getWriteClient();
-    const hash = await client.writeContract({
-      address: CFG.contract,
-      functionName: 'create_bounty',
-      args: [bountyId, title, criteria],
-    });
+    const hash = await sendWrite('create_bounty', [bountyId, title, criteria]);
     $('modalBody').insertAdjacentHTML('beforeend', `<p class="form-note">Transaction hash</p><p class="hash">${escapeHtml(String(hash))}</p>
       <p><a class="btn btn-ghost btn-sm" target="_blank" rel="noopener" href="${CFG.explorer}/tx/${encodeURIComponent(String(hash))}">Open in explorer</a></p>`);
     setStep(0, 'done');
@@ -651,7 +661,7 @@ async function handleCreate(event) {
     setStep(2, 'active');
     await waitForReceipt(String(hash));
     await waitForEffect(async () => {
-      const bounty = await contract.bounty(bountyId);
+      const bounty = await contract.bounty(bountyId, 'decided');
       return bounty && bounty.found ? bounty : null;
     }, { what: 'bounty' });
     setStep(2, 'done');
@@ -690,12 +700,7 @@ async function handleSubmitProof(event) {
   ]), '');
   try {
     setStep(0, 'active');
-    const client = await getWriteClient();
-    const hash = await client.writeContract({
-      address: CFG.contract,
-      functionName: 'submit_and_verify_proof',
-      args: [bountyId, proofText, proofUrl],
-    });
+    const hash = await sendWrite('submit_and_verify_proof', [bountyId, proofText, proofUrl]);
     setStep(0, 'done');
     setStep(1, 'active');
     $('modalBody').insertAdjacentHTML('beforeend', `<p class="form-note">Transaction hash</p><p class="hash">${escapeHtml(String(hash))}</p>
@@ -704,7 +709,7 @@ async function handleSubmitProof(event) {
     setStep(1, 'done');
     setStep(2, 'active');
     const sub = await waitForEffect(async () => {
-      const s = await contract.submission(bountyId, state.account);
+      const s = await contract.submission(bountyId, state.account, 'decided');
       return s && s.found ? s : null;
     }, { what: 'verdict' });
     setStep(2, 'done');
@@ -790,15 +795,12 @@ async function handleCloseBounty() {
   openModal('Close bounty', txStepsHtml(['Sign in your wallet', 'Transaction sent', 'Bounty marked CLOSED']), '');
   try {
     setStep(0, 'active');
-    const client = await getWriteClient();
-    const hash = await client.writeContract({
-      address: CFG.contract, functionName: 'close_bounty', args: [state.selected],
-    });
+    const hash = await sendWrite('close_bounty', [state.selected]);
     setStep(0, 'done'); setStep(1, 'done'); setStep(2, 'active');
     $('modalBody').insertAdjacentHTML('beforeend', `<p class="hash">${escapeHtml(String(hash))}</p>`);
     await waitForReceipt(String(hash));
     await waitForEffect(async () => {
-      const b = await contract.bounty(state.selected);
+      const b = await contract.bounty(state.selected, 'decided');
       return b && b.status === 'CLOSED' ? b : null;
     }, { what: 'status change' });
     setStep(2, 'done');
