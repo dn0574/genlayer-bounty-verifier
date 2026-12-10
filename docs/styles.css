@@ -26,6 +26,9 @@
 
 * { box-sizing: border-box; }
 
+/* keep the hidden attribute authoritative over display rules below */
+[hidden] { display: none !important; }
+
 html { scroll-behavior: smooth; }
 
 body {
