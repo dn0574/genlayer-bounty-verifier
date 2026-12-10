@@ -49,6 +49,11 @@ try {
     address: CONTRACT,
     functionName: 'create_bounty',
     args: [bountyId, 'Write-path self-test (automated)', proof],
+    fees: await client.estimateTransactionFeesForWrite({
+      address: CONTRACT,
+      functionName: 'create_bounty',
+      args: [bountyId, 'Write-path self-test (automated)', proof],
+    }),
   });
   log('transaction hash: ' + hash, 'ok');
   log('explorer: https://explorer-studio.genlayer.com/tx/' + hash);
