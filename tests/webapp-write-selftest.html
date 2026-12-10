@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Write-path self-test · BountyProofVerifier</title>
+<style>
+  body { background:#0b1219; color:#e9f1f7; font:14px/1.6 ui-monospace,Menlo,monospace; margin:0; padding:28px; }
+  h1 { font:600 18px/1.3 system-ui,sans-serif; margin:0 0 6px; }
+  p.note { color:#8ba0b1; font:13px/1.5 system-ui,sans-serif; max-width:70ch; margin:0 0 18px; }
+  pre { white-space:pre-wrap; word-break:break-all; background:#111a22; border:1px solid rgba(255,255,255,.08); border-radius:10px; padding:14px; min-height:120px; }
+  .ok { color:#7cf5b0; } .bad { color:#ff8080; }
+</style>
+</head>
+<body>
+<h1>BountyProofVerifier — write-path self-test</h1>
+<p class="note">
+  This page is not part of the published dApp. It checks the same SDK write path the dApp uses
+  (<span>genlayer-js</span> → Studionet consensus transaction → on-chain read-back) with a locally
+  generated account instead of a browser wallet. Each run creates one bounty, so run it once.
+</p>
+<pre id="out">starting…</pre>
+<script type="module">
+const RPC = 'https://studio.genlayer.com/api';
+const CONTRACT = '0x2Ce11a26f375D3b71A5369bB6112CE0D8812522E';
+const out = document.getElementById('out');
+let text = '';
+const log = (msg, cls) => {
+  text += (cls ? `[${cls}] ` : '') + msg + '\n';
+  out.textContent = text;
+  console.log(msg);
+};
+
+try {
+  const sdk = await import('https://cdn.jsdelivr.net/npm/genlayer-js@2.2.0/+esm');
+  const chains = await import('https://cdn.jsdelivr.net/npm/genlayer-js@2.2.0/chains/+esm');
+  log('genlayer-js loaded: ' + Object.keys(sdk).length + ' exports');
+
+  const account = sdk.createAccount();
+  log('local account: ' + account.address, 'ok');
+
+  const client = sdk.createClient({ chain: chains.studionet, account });
+
+  const bountyId = 'write-selftest-' + Date.now().toString(36);
+  const proof = 'Automated write-path check executed by tests/webapp-write-selftest.html: create_bounty is written through the Studionet consensus transaction and read back with get_bounty.';
+  log('sending create_bounty("' + bountyId + '") …');
+
+  const hash = await client.writeContract({
+    address: CONTRACT,
+    functionName: 'create_bounty',
+    args: [bountyId, 'Write-path self-test (automated)', proof],
+  });
+  log('transaction hash: ' + hash, 'ok');
+  log('explorer: https://explorer-studio.genlayer.com/tx/' + hash);
+
+  const readBack = await client.readContract({
+    address: CONTRACT,
+    functionName: 'get_bounty',
+    args: [bountyId],
+  });
+  const json = JSON.stringify(readBack, (k, v) => (typeof v === 'bigint' ? v.toString() : v), 2);
+  log('get_bounty(' + bountyId + ') →\n' + json, readBack && readBack.found ? 'ok' : 'bad');
+  if (readBack && readBack.found && readBack.creator.toLowerCase() === account.address.toLowerCase()) {
+    log('RESULT: write path verified end-to-end (creator matches the signing account)', 'ok');
+  } else {
+    log('RESULT: read-back did not match — inspect above', 'bad');
+  }
+} catch (err) {
+  log('ERROR: ' + (err && err.message ? err.message : String(err)), 'bad');
+  if (err && err.stack) log(String(err.stack).split('\n').slice(0, 6).join('\n'));
+}
+</script>
+</body>
+</html>
