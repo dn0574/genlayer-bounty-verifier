@@ -58,11 +58,18 @@ try {
   log('transaction hash: ' + hash, 'ok');
   log('explorer: https://explorer-studio.genlayer.com/tx/' + hash);
 
-  const readBack = await client.readContract({
+  const readBackOnce = () => client.readContract({
     address: CONTRACT,
     functionName: 'get_bounty',
     args: [bountyId],
   });
+  let readBack = null;
+  for (let attempt = 1; attempt <= 40; attempt += 1) {
+    readBack = await readBackOnce();
+    if (readBack && readBack.found) break;
+    if (attempt === 1) log('receipt mined; waiting for the GenVM decision to become readable …');
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+  }
   const json = JSON.stringify(readBack, (k, v) => (typeof v === 'bigint' ? v.toString() : v), 2);
   log('get_bounty(' + bountyId + ') →\n' + json, readBack && readBack.found ? 'ok' : 'bad');
   if (readBack && readBack.found && readBack.creator.toLowerCase() === account.address.toLowerCase()) {
